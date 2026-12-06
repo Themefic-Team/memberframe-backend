@@ -23,6 +23,7 @@ export interface AuthPageOptions {
 }
 
 import { basePath } from "./publicApiBase.js";
+import { jsonForScript } from "./htmlSafe.js";
 
 /** The icon, under the API's own path (a reverse proxy may mount it at /memberframe). */
 const icon = (): string => `${basePath()}/assets/memberframe-icon.svg`;
@@ -31,8 +32,8 @@ const PLUGIN = "MemberFrame";
 const escapeHtml = (value: string): string =>
   value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]!);
 
-/** JSON for an inline script: `<` escaped so no value can close the tag. */
-const inlineJson = (value: unknown): string => JSON.stringify(value).replace(/</g, "\\u003c");
+/** JSON for an inline script: <, >, &, U+2028 and U+2029 escaped (lib/htmlSafe.ts, paddle-skill 9.3). */
+const inlineJson = jsonForScript;
 
 /** BEAF's shared page look: the blue glow on black, the card, the CTA. */
 const BASE_CSS = `

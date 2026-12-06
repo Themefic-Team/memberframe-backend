@@ -17,6 +17,7 @@ import { env } from "../config/env.js";
 import { prisma } from "../config/db.js";
 import { freeTierKey } from "../lib/tiers.js";
 import { assertSiteCanEmail } from "../lib/mailer.js";
+import { escapeHtml, jsonForScript, safeReasonCode } from "../lib/htmlSafe.js";
 import { readIntegrationSecret } from "../services/integrationSecrets.js";
 import { badRequest, forbidden, ok, okEmpty, route, unauthorized } from "../middleware/errors.js";
 import { originAllowed, requireSite } from "../middleware/site.js";
@@ -676,13 +677,17 @@ function renderOAuthPopupHtml(options: {
   /** Tab flow, success: the one-time code the site exchanges. */
   handoff?: string;
 }): string {
+  // The reason can come straight from the provider's callback query (?error=...):
+  // only a short safe code is ever shown or posted (paddle-skill 9.3, 2026-12-06).
+  const reason = safeReasonCode(options.reason);
+  const provider = escapeHtml(options.providerName);
   if (options.returnTo) {
     // The code travels in the fragment: never sent to the site's server and
     // never in a Referer. It is single use and dies in two minutes anyway.
     const fragment = options.ok
       ? `mf_oauth=${encodeURIComponent(options.handoff || "")}`
-      : `mf_oauth_error=${encodeURIComponent(options.reason || "cancelled")}`;
-    const target = JSON.stringify(`${options.returnTo}#${fragment}`).replace(/</g, "\\u003c");
+      : `mf_oauth_error=${encodeURIComponent(reason)}`;
+    const target = jsonForScript(`${options.returnTo}#${fragment}`);
     return `<!DOCTYPE html>
 <html>
 <head><title>Returning to the site</title></head>
@@ -700,14 +705,14 @@ function renderOAuthPopupHtml(options: {
 <body>
   <script>
     if (window.opener) {
-      window.opener.postMessage({ type: "memberframe-auth-result", ok: false, reason: ${JSON.stringify(options.reason || "cancelled")} }, ${JSON.stringify(options.targetOrigin || "*")});
+      window.opener.postMessage({ type: "memberframe-auth-result", ok: false, reason: ${jsonForScript(reason)} }, ${jsonForScript(options.targetOrigin || "*")});
       setTimeout(function() { window.close(); }, 800);
     } else {
       window.location.href = "/";
     }
   </script>
   <p style="font-family: sans-serif; text-align: center; margin-top: 40px; color: #dc2626;">
-    ${options.providerName} authentication did not complete. ${options.reason ? `(${options.reason})` : "Please try again."}
+    ${provider} authentication did not complete. ${options.reason ? `(${escapeHtml(reason)})` : "Please try again."}
   </p>
 </body>
 </html>`;
@@ -721,17 +726,17 @@ function renderOAuthPopupHtml(options: {
   <script>
     try {
       if (window.opener) {
-        window.opener.postMessage({ type: "memberframe-auth-result", ok: true }, ${JSON.stringify(options.targetOrigin || "*")});
+        window.opener.postMessage({ type: "memberframe-auth-result", ok: true }, ${jsonForScript(options.targetOrigin || "*")});
         setTimeout(function() { window.close(); }, 300);
       } else {
-        window.location.href = ${JSON.stringify(afterLogin)};
+        window.location.href = ${jsonForScript(afterLogin)};
       }
     } catch(e) {
-      window.location.href = ${JSON.stringify(afterLogin)};
+      window.location.href = ${jsonForScript(afterLogin)};
     }
   </script>
   <p style="font-family: sans-serif; text-align: center; margin-top: 40px; color: #10b981;">
-    Signed in with ${options.providerName}! Redirecting...
+    Signed in with ${provider}! Redirecting...
   </p>
 </body>
 </html>`;

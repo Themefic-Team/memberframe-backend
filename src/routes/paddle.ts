@@ -15,6 +15,7 @@
 import express, { Router, type Request, type Response } from "express";
 import { env } from "../config/env.js";
 import { TRANSACTION_ID } from "../lib/paddleRest.js";
+import { escapeHtml, jsonForScript } from "../lib/htmlSafe.js";
 import { handlePaddleWebhook } from "../services/license/paddleWebhook.js";
 
 export const paddleRouter = Router();
@@ -40,7 +41,6 @@ export function clientTokenFits(): boolean {
   return env.paddle.environment === "production" ? token.startsWith("live_") : token.startsWith("test_");
 }
 
-const escapeHtml = (text: string): string => text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
 
 /** The page. Exported for the tests. */
 export function renderCheckoutPage(): string {
@@ -121,7 +121,7 @@ p{margin:0 0 16px;color:#94a3b8;font-size:13px;line-height:1.5;}
     var settings = { variant: "one-page", displayMode: "overlay", theme: theme, showAddDiscounts: true, allowDiscountRemoval: true };
     ${sandbox ? 'Paddle.Environment.set("sandbox");' : ""}
     Paddle.Initialize({
-      token: ${JSON.stringify(env.paddle.clientToken)},
+      token: ${jsonForScript(env.paddle.clientToken)},
       checkout: { settings: { variant: "one-page", theme: theme, showAddDiscounts: true, allowDiscountRemoval: true } },
       eventCallback: function (event) {
         if (event.name === "checkout.completed") finish();

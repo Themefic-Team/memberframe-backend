@@ -53,6 +53,7 @@ import {
   undoScheduledChange,
 } from "../services/payments/checkoutService.js";
 import { resolveCountry } from "../services/payments/gatewayRouter.js";
+import { jsonForScript } from "../lib/htmlSafe.js";
 import { GatewayError, isGatewayId, isInterval, isPaymentMode, type GatewayId, type PaymentMode } from "../services/payments/types.js";
 
 function requireSecrets(): void {
@@ -566,8 +567,8 @@ export const handlePayBridge = route(async (req: Request, res: Response) => {
     notes: { mf_checkout_id: checkout.id },
   };
 
-  // JSON inside a script: `<` escaped so no value can close the tag.
-  const config = JSON.stringify({ options, success, cancel }).replace(/</g, "\\u003c");
+  // JSON inside a script: <, >, &, U+2028 and U+2029 escaped (lib/htmlSafe.ts).
+  const config = jsonForScript({ options, success, cancel });
 
   res.type("html").send(`<!doctype html>
 <html lang="en">

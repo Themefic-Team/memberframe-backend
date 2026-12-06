@@ -18,6 +18,7 @@ import { asNumber, asRecord, asString, type StripeObject } from "../../lib/strip
 import { recordStripeLifetime, syncStripeSubscription } from "./legacyStripe.js";
 import { recordPayment } from "./pluginPayments.js";
 import { teamAlert, type TeamAlertKind, type TeamDetails } from "./licenseMail.js";
+import { paymentExpiredOnce } from "./paddleWebhook.js";
 
 const APP = "memberframe";
 
@@ -69,6 +70,7 @@ export async function processPlatformEvent(event: StripeObject): Promise<void> {
     const synced = await syncStripeSubscription(subscriptionId);
     if (!synced) return;
     await alert(synced.siteId, "payment_failed", { plan: synced.plan, amountMinor: asNumber(data["amount_due"]) ?? 0, currency: asString(data["currency"]) ?? "usd", attempt: asNumber(data["attempt_count"]) ?? 1 });
+    await paymentExpiredOnce(synced);
     return;
   }
 

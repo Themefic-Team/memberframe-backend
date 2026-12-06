@@ -2,13 +2,14 @@
  * What MemberFrame tells creators by email, and what it tells the team.
  * F19, 19-pro-lock-and-trial.md 2.4.
  *
- * 2026-12-06 (product owner), the creator gets only:
+ * 2026-12-06 (product owner, and paddle-skill section 8), the creator gets only:
  *   - every sign in, sign up and reset code (lib/mailer.ts, accountCodeMail)
  *   - a welcome email when the account is created
- *   - "your trial ends in 24 hours" (content locks, editing stops, Pro features close)
- *   - "your trial has ended"
- * Nothing else. Paddle, the Merchant of Record, sends receipts, renewal and
- * failed payment emails itself.
+ *   - "your trial ends in 24 hours" (content locks; reply with feedback)
+ *   - "your trial is over" (every component is locked)
+ *   - "your recurring payment is expired" (a renewal failed: the plugin will lock)
+ * Nothing else. Paddle, the Merchant of Record, sends receipts itself.
+ * Every one is answered at hello@framefic.com (FRAMEFIC_REPLY_TO).
  *
  * The team hears about everything in Slack (`teamAlert`, lib/slack.ts). The
  * old team emails (BEAF's team-*-mail.html) still exist but are off unless
@@ -80,7 +81,8 @@ export function trialEndingMail(to: string, projectName: string | null, endsAt: 
     paragraphs: [
       `Your free trial for **${projectLabel(projectName)}** ends on **${formatDateTime(endsAt)}**.`,
       "When it ends, your gated content locks, members can no longer sign in or pay, and you can no longer edit your MemberFrame components. Pro features in the plugin are restricted until you upgrade.",
-      "Upgrade in the MemberFrame plugin (Profile, Upgrade) to keep everything running. Your members and settings stay saved either way.",
+      "Upgrade to **Pro** in the MemberFrame plugin (Profile, Upgrade) before your components lock. Your members and settings stay saved either way.",
+      "How was your trial? Just reply to this email with anything we could improve. We read every reply.",
     ],
     footnote: SUPPORT,
   });
@@ -88,12 +90,31 @@ export function trialEndingMail(to: string, projectName: string | null, endsAt: 
 
 export function trialEndedMail(to: string, projectName: string | null, name = "there"): Mail {
   return customerMail(to, "plugin_trial_ended", "Your MemberFrame trial has ended", {
-    heading: "Your trial has ended",
+    heading: "Your trial is over",
     subheading: "Upgrade now to keep using MemberFrame",
     greetingName: name,
     paragraphs: [
-      `The free trial for **${projectLabel(projectName)}** has ended. Its gated content is locked, members cannot sign in or pay, and MemberFrame components can no longer be edited.`,
-      "Open the MemberFrame plugin and upgrade to restore everything. Your members and settings are saved and waiting.",
+      `Your trial is over and every component will be locked on **${projectLabel(projectName)}**: gated content stays locked, members cannot sign in or pay, and components can no longer be edited.`,
+      "To upgrade, open the MemberFrame plugin in Framer, then Profile, Upgrade, and choose a Pro plan. Your members and settings are saved and waiting.",
+    ],
+    footnote: SUPPORT,
+  });
+}
+
+/**
+ * A renewal could not be charged (paddle-skill 8, 2026-12-06): Paddle's
+ * transaction.payment_failed or subscription.past_due. Sent once, when the
+ * plan first moves to past due (paddleWebhook.ts, platformWebhook.ts).
+ */
+export function paymentExpiredMail(to: string, input: { projectName: string | null; plan: string }, name = "there"): Mail {
+  const label = PLAN_LABELS[input.plan] ?? input.plan;
+  return customerMail(to, "plugin_payment_expired", "Your MemberFrame payment is expired", {
+    heading: "Your recurring payment is expired",
+    subheading: label,
+    greetingName: name,
+    paragraphs: [
+      `Your recurring payment is expired, your plugin will be locked. We could not renew **${label}** for **${projectLabel(input.projectName)}**.`,
+      "To keep it running, update your payment details: open the MemberFrame plugin in Framer, then Profile, Manage Subscription, Manage Billing.",
     ],
     footnote: SUPPORT,
   });
@@ -160,17 +181,15 @@ const SLACK: Record<TeamAlertKind, { title: string; tone: SlackTone }> = {
 
 /** The Slack message for one event. Exported for the tests. */
 export function teamSlackMessage(kind: TeamAlertKind, person: TeamPerson, details: TeamDetails = {}) {
+  // Owner, 2026-12-06: no project name, site ID, or transaction/payment ID in Slack.
+  // Customer, plan, amount and coupon are enough; the rest is in the database and Paddle.
   const fields: SlackField[] = [
     { title: "Name", value: person.name || "-" },
     { title: "Email", value: person.email },
   ];
-  if (person.projectName || person.siteId) {
-    fields.push({ title: "Project", value: person.projectName || "-" }, { title: "Site ID", value: person.siteId ?? "-" });
-  }
   if (details.plan) fields.push({ title: "Plan", value: PLAN_LABELS[details.plan] ?? details.plan });
   if (details.amountMinor !== undefined && details.currency) fields.push({ title: "Amount", value: formatMoney(details.amountMinor, details.currency) });
-  if (details.coupon) fields.push({ title: "Coupon", value: details.coupon });
-  if (details.transactionId) fields.push({ title: "Transaction", value: details.transactionId });
+  if (details.amountMinor !== undefined || details.coupon) fields.push({ title: "Coupon", value: details.coupon || "None" });
   if (details.nextBillingDate) fields.push({ title: "Next billing", value: formatDate(details.nextBillingDate) });
   if (details.effectiveDate) fields.push({ title: "Access ends", value: formatDate(details.effectiveDate) });
   if (details.trialStart) fields.push({ title: "Trial start", value: formatDate(details.trialStart) });

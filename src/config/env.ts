@@ -11,6 +11,7 @@
  * second loses nothing because it never served a request.
  */
 
+import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
@@ -422,11 +423,13 @@ export const env = {
     /**
      * Signs the seal the Builder puts on every component it inserts, so a
      * copied and pasted component can be told apart (27-instance-seal.md).
-     * Required in production; development uses a fixed value so seals survive
-     * a restart.
+     * Also signs OAuth state and avatar links. Required in production. No
+     * secret is written in source (paddle-skill 5 and 9.1, 2026-12-06): without
+     * the env value, development and tests get a random one per process, so
+     * seals do not survive a restart there. Set it in .env to keep them.
      */
     instanceSealSecret:
-      process.env["INSTANCE_SEAL_SECRET"]?.trim() || (nodeEnv === "production" ? "" : "memberframe-development-instance-seal"),
+      process.env["INSTANCE_SEAL_SECRET"]?.trim() || (nodeEnv === "production" ? "" : randomBytes(32).toString("base64url")),
     googleClientId: firstOf("CREATOR_GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_ID"),
     googleClientSecret: firstOf("CREATOR_GOOGLE_CLIENT_SECRET", "GOOGLE_CLIENT_SECRET"),
   },

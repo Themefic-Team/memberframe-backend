@@ -103,6 +103,17 @@ describe("Paddle events", () => {
     billing.syncSubscription.mockResolvedValueOnce(synced({ previousStatus: "incomplete" }));
     await processPaddleEvent({ event_id: "evt_7", event_type: "transaction.payment_failed", data: { id: "txn_3" } });
     expect(alerted()).toEqual(["payment_failed"]);
+    // paddle-skill 8: the creator hears "your recurring payment is expired" once.
+    expect(templates()).toEqual(["plugin_payment_expired"]);
+  });
+
+  it("emails a payment expiry once, however many past due events Paddle sends", async () => {
+    billing.syncSubscription
+      .mockResolvedValueOnce(synced({ status: "past_due", previousStatus: "active" }))
+      .mockResolvedValueOnce(synced({ status: "past_due", previousStatus: "past_due" }));
+    await processPaddleEvent({ event_id: "evt_20", event_type: "subscription.past_due", data: { id: "sub_1" } });
+    await processPaddleEvent({ event_id: "evt_21", event_type: "subscription.past_due", data: { id: "sub_1" } });
+    expect(templates()).toEqual(["plugin_payment_expired"]);
   });
 
   it("revokes a lifetime plan on a full refund, and ignores a partial one", async () => {

@@ -284,6 +284,10 @@ pluginBillingRouter.post(
     // The Paddle transaction the panel's checkout made (2026-12-06; was a Stripe PaymentIntent).
     const input = z.object({ siteId, transactionId: z.string().trim().regex(TRANSACTION_ID) }).parse(req.body);
     const { project } = await ownedProject(req, input.siteId);
+    // The panel polls this every 4 seconds while the Paddle tab is open (15 a
+    // minute); 40 leaves room for focus checks and stops a runaway loop (paddle-skill 9.2).
+    const decision = hit(`plugin-billing-confirm:${requireCreator(req).userId}`, 40, 60);
+    if (!decision.allowed) throw rateLimited(decision.retryAfterSeconds);
     await billing(req, () => confirmCheckout(project.siteId, input.transactionId));
     ok(res, { license: await resolveLicense(project.siteId) });
   })

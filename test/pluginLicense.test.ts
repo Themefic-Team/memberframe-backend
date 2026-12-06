@@ -177,7 +177,7 @@ describe("the hosted account page", () => {
   it("carries its settings as JSON that cannot close the script tag", () => {
     const html = page({ error: "</script><script>alert(1)</script>" });
     expect(html).not.toContain("</script><script>alert(1)");
-    expect(html).toContain("\\u003c/script>");
+    expect(html).toContain("\\u003c/script\\u003e");
   });
 
   it("clones BEAF's page: theme, tabs, and the 7-day trial sign up", () => {

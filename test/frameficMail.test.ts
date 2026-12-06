@@ -11,7 +11,7 @@ vi.mock("../src/config/db.js", () => ({ prisma: {} }));
 import { env } from "../src/config/env.js";
 import { customerMailHtml, teamMailHtml } from "../src/lib/frameficMail.js";
 import { accountCodeMail } from "../src/lib/mailer.js";
-import { teamNotice, teamSlackMessage, trialEndedMail, trialEndingMail, welcomeMail } from "../src/services/license/licenseMail.js";
+import { paymentExpiredMail, teamNotice, teamSlackMessage, trialEndedMail, trialEndingMail, welcomeMail } from "../src/services/license/licenseMail.js";
 import { slackPayload } from "../src/lib/slack.js";
 
 const HOSTILE = `Evil <script>alert(1)</script> & "Co"`;
@@ -57,6 +57,17 @@ describe("the customer design", () => {
     expect(ending.text).toContain("no longer edit");
     expect(trialEndedMail("a@b.co", "Portfolio").subject).toBe("Your MemberFrame trial has ended");
   });
+
+  it("words the lifecycle emails as paddle-skill section 8 asks, with replies going to hello@framefic.com", () => {
+    const ending = trialEndingMail("a@b.co", "Portfolio", new Date("2026-12-07T12:00:00Z"), "Sam");
+    expect(ending.text).toContain("reply to this email");
+    expect(trialEndedMail("a@b.co", "Portfolio").text).toContain("Your trial is over and every component will be locked");
+    const expired = paymentExpiredMail("a@b.co", { projectName: "Portfolio", plan: "monthly" }, "Sam");
+    expect(expired.subject).toBe("Your MemberFrame payment is expired");
+    expect(expired.text).toContain("Your recurring payment is expired, your plugin will be locked.");
+    expect(expired.text).toContain("Manage Billing");
+    for (const mail of [welcomeMail("a@b.co"), ending, expired]) expect(mail.replyTo).toBe("hello@framefic.com");
+  });
 });
 
 describe("the team design", () => {
@@ -77,6 +88,14 @@ describe("the team design", () => {
     expect(message.title).toBe("New MemberFrame purchase");
     expect(message.tone).toBe("good");
     expect(message.fields).toEqual(expect.arrayContaining([{ title: "Plan", value: "Lifetime Deal" }, { title: "Amount", value: "$49.99" }, { title: "Coupon", value: "LTD50" }]));
+    // Owner, 2026-12-06: no project name, site ID, or transaction/payment ID in Slack.
+    const titles = message.fields.map((field) => field.title);
+    expect(titles).toEqual(["Name", "Email", "Plan", "Amount", "Coupon"]);
+    expect(JSON.stringify(message)).not.toContain("site_1");
+    expect(JSON.stringify(message)).not.toContain("txn_1");
+    expect(JSON.stringify(message)).not.toContain("Portfolio");
+    // A sign up has no money, so no coupon line either.
+    expect(teamSlackMessage("signup", { name: "Sam", email: "sam@x.co" }, { source: "Google" }).fields.map((field) => field.title)).toEqual(["Name", "Email", "Source"]);
     const payload = slackPayload(message, new Date("2026-12-06T00:00:00Z")) as { attachments: Array<{ ts: number; fields: unknown[] }> };
     expect(payload.attachments[0]!.ts).toBe(1_796_515_200);
     expect(JSON.stringify(payload)).not.toContain("password");

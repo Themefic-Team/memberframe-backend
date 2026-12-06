@@ -13,6 +13,7 @@
  */
 
 import { env } from "../config/env.js";
+import { allowedInTests } from "./testGuard.js";
 
 export type SlackTone = "good" | "warning" | "danger" | "info";
 
@@ -64,6 +65,8 @@ export function slackPayload(input: SlackNotification, now: Date = new Date()): 
 /** Send one alert. Resolves true when Slack accepted it; never throws. */
 export async function sendSlackNotification(input: SlackNotification, fetchImpl: typeof fetch = fetch): Promise<boolean> {
   if (!slackEnabled()) return false;
+  // Under tests only a *.invalid or loopback webhook may be called (lib/testGuard.ts).
+  if (!allowedInTests(env.slack.webhookUrl)) return false;
   try {
     const response = await fetchImpl(env.slack.webhookUrl, {
       method: "POST",

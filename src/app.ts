@@ -50,6 +50,16 @@ export function createApp(): Express {
   // shopping for a target, and buys nothing.
   app.disable("x-powered-by");
 
+  // Baseline security headers on every answer (paddle-skill 9.3, 2026-12-06).
+  // A route may set a stricter one after this (the Paddle checkout page sends
+  // no-referrer). HSTS only in production, where the origin is always https.
+  app.use((_req, res, next) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+    if (env.isProduction) res.setHeader("Strict-Transport-Security", "max-age=15552000; includeSubDomains");
+    next();
+  });
+
   // Trust the proxy only in production, where there is one. Trusting it in
   // development would let any client set its own `X-Forwarded-For` and walk
   // straight past the per-IP rate limit by sending a new value each time.

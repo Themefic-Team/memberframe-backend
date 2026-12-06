@@ -17,8 +17,9 @@
  *   subscription.canceled            sync; Slack once
  *   adjustment.created|updated       a lifetime plan fully refunded or charged back: revoked
  *
- * No email to the creator from here (Paddle, the Merchant of Record, sends
- * receipts and failed payment notices). Mounted before the JSON parser: the
+ * The only creator email from here is "your recurring payment is expired",
+ * once, when a paying plan first moves to past due (paddle-skill 8). Paddle,
+ * the Merchant of Record, sends receipts. Mounted before the JSON parser: the
  * signature is over the exact bytes. Each event is processed once
  * (`platform_webhook_events.paddle_event_id`); the state is always read back
  * from Paddle, so a late or replayed event cannot restore old access.
@@ -30,7 +31,8 @@ import { env } from "../../config/env.js";
 import { asRecord, asString, verifyPaddleSignature, type PaddleObject } from "../../lib/paddleRest.js";
 import { reconcileTransaction, syncSubscription } from "./billingService.js";
 import { invalidateLicense } from "./licenseService.js";
-import { teamAlert, type TeamAlertKind, type TeamDetails } from "./licenseMail.js";
+import { paymentExpiredMail, teamAlert, type TeamAlertKind, type TeamDetails } from "./licenseMail.js";
+import { sendMail } from "../../lib/mailer.js";
 
 export const PADDLE_EVENTS = [
   "transaction.completed",
@@ -50,6 +52,20 @@ export const PADDLE_EVENTS = [
 async function alert(siteId: string, kind: TeamAlertKind, details: TeamDetails = {}): Promise<void> {
   const site = await prisma.site.findUnique({ where: { id: siteId }, select: { siteName: true, user: { select: { email: true, name: true } } } });
   if (site) teamAlert(kind, { name: site.user.name, email: site.user.email, projectName: site.siteName, siteId }, details);
+}
+
+/**
+ * "Your recurring payment is expired" (paddle-skill 8), once: when a plan that
+ * was paying first moves to past due. Paddle sends transaction.payment_failed
+ * and subscription.past_due for the same failure, and retries both; only the
+ * event whose sync sees the move sends it.
+ */
+export async function paymentExpiredOnce(synced: { siteId: string; plan: string; status: string; previousStatus: string }): Promise<boolean> {
+  if (synced.status !== "past_due" || synced.previousStatus === "past_due" || synced.previousStatus === "incomplete") return false;
+  const site = await prisma.site.findUnique({ where: { id: synced.siteId }, select: { siteName: true, user: { select: { email: true, name: true } } } });
+  if (!site) return false;
+  void sendMail(paymentExpiredMail(site.user.email, { projectName: site.siteName, plan: synced.plan }, site.user.name)).catch(() => undefined);
+  return true;
 }
 
 /** "plan ended", once per row: an upgrade to lifetime ends the old plan on purpose and is stamped already. */
@@ -78,7 +94,8 @@ export async function processPaddleEvent(event: PaddleObject): Promise<void> {
     // A card declined inside the first checkout is Paddle's to show; only a paying plan's renewal is told.
     const synced = await syncSubscription(subscriptionId);
     if (!synced || synced.previousStatus === "incomplete") return;
-    await alert(synced.siteId, "payment_failed", { plan: synced.plan, transactionId: id });
+    await alert(synced.siteId, "payment_failed", { plan: synced.plan });
+    await paymentExpiredOnce(synced);
     return;
   }
 
@@ -92,6 +109,7 @@ export async function processPaddleEvent(event: PaddleObject): Promise<void> {
     }
     if (!synced.cancelAtPeriodEnd && synced.previousCancelAtPeriodEnd && synced.status === "active") await alert(synced.siteId, "resumed", { plan: synced.plan });
     if (synced.status === "canceled" && synced.previousStatus !== "canceled") await endedOnce(synced.id, synced.siteId, synced.plan);
+    await paymentExpiredOnce(synced);
     return;
   }
 

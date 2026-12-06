@@ -40,6 +40,7 @@ import { loadTierLadder } from "../services/sessionService.js";
 import { isSafeSitePath, sectionLockSlug, type GatedPageRule, type SectionLockRule } from "../lib/siteSettings.js";
 import type { TierLadderEntry } from "../lib/entitlement.js";
 import { loadPaymentSettings } from "../services/payments/gatewayStore.js";
+import { jsonForScript } from "../lib/htmlSafe.js";
 
 export interface ShieldScriptConfig {
   siteKey: string;
@@ -101,17 +102,17 @@ export function generateShieldJs(config: ShieldScriptConfig): string {
   if (window.__MEMBERFRAME_SHIELD_INITIALIZED__) return;
   window.__MEMBERFRAME_SHIELD_INITIALIZED__ = true;
 
-  var SITE_KEY = ${JSON.stringify(config.siteKey)};
-  var API_BASE = ${JSON.stringify(config.apiBase)};
-  var LOGIN_PATH = ${JSON.stringify(config.loginPath || "/login")};
-  var PRICING_PATH = ${JSON.stringify(config.pricingPath || "/pricing")};
-  var SIGNUP_PATH = ${JSON.stringify(config.signupPath || "")};
-  var AFTER_LOGIN_PATH = ${JSON.stringify(config.afterLoginPath || "")};
-  var GUEST_PATHS = ${JSON.stringify(config.guestPaths || [])};
-  var RESET_PATH = ${JSON.stringify(config.resetPath || "")};
-  var RULES = ${JSON.stringify(activeRules)};
-  var TIERS = ${JSON.stringify(config.tiers || [])};
-  var SECTION_RULES = ${JSON.stringify(sectionRules)};
+  var SITE_KEY = ${jsonForScript(config.siteKey)};
+  var API_BASE = ${jsonForScript(config.apiBase)};
+  var LOGIN_PATH = ${jsonForScript(config.loginPath || "/login")};
+  var PRICING_PATH = ${jsonForScript(config.pricingPath || "/pricing")};
+  var SIGNUP_PATH = ${jsonForScript(config.signupPath || "")};
+  var AFTER_LOGIN_PATH = ${jsonForScript(config.afterLoginPath || "")};
+  var GUEST_PATHS = ${jsonForScript(config.guestPaths || [])};
+  var RESET_PATH = ${jsonForScript(config.resetPath || "")};
+  var RULES = ${jsonForScript(activeRules)};
+  var TIERS = ${jsonForScript(config.tiers || [])};
+  var SECTION_RULES = ${jsonForScript(sectionRules)};
 
   // Shared with the MemberFrame components. Change them together.
   var CACHE_KEY = "__mf_session_" + SITE_KEY;

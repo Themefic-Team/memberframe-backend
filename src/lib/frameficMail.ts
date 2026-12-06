@@ -145,6 +145,9 @@ export function customerMailHtml(input: CustomerMailInput): string {
 </html>`;
 }
 
+/** Where a creator's reply to a Framefic email goes (paddle-skill 8). */
+export const FRAMEFIC_REPLY_TO = "hello@framefic.com";
+
 /** A customer email in the Framefic design: HTML with its images, and the plain-text twin. */
 export function customerMail(to: string, template: string, subject: string, input: CustomerMailInput): Mail {
   const plain = [
@@ -157,7 +160,8 @@ export function customerMail(to: string, template: string, subject: string, inpu
     "",
     "Need help? https://framefic.com/support/",
   ].join("\n");
-  return { to, siteId: null, template, subject, text: plain, html: customerMailHtml(input), attachments: FRAMEFIC_ATTACHMENTS };
+  // Replies reach the team (paddle-skill 8): the trial emails invite feedback.
+  return { to, siteId: null, template, subject, text: plain, html: customerMailHtml(input), attachments: FRAMEFIC_ATTACHMENTS, replyTo: FRAMEFIC_REPLY_TO };
 }
 
 // ============================================================================

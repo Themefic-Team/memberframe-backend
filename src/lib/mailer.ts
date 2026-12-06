@@ -35,6 +35,7 @@ import nodemailer, { type Transporter } from "nodemailer";
 import { env } from "../config/env.js";
 import { prisma } from "../config/db.js";
 import { ApiError } from "../middleware/errors.js";
+import { BLOCKED_IN_TESTS, allowedInTests } from "./testGuard.js";
 import { renderEmail } from "./emailLayout.js";
 import { customerMail } from "./frameficMail.js";
 import {
@@ -56,6 +57,8 @@ export interface Mail {
   html?: string;
   /** Images the HTML references as cid:..., such as the Framefic logo (F19 mail design). */
   attachments?: ReadonlyArray<{ filename: string; path: string; cid: string }>;
+  /** Where replies go, when not the sender (Framefic's own mail: hello@framefic.com). */
+  replyTo?: string;
   /** For the log, so a row says what kind of message it was. */
   template: string;
   siteId?: string | null;
@@ -184,6 +187,7 @@ export async function loadSiteSender(siteId: string): Promise<SiteSender | null>
 }
 
 async function sendViaSite(mail: Mail, sender: SiteSender): Promise<MailResult> {
+  if (!allowedInTests(sender.config.host)) return { sent: false, messageId: null, error: BLOCKED_IN_TESTS };
   try {
     const address = await resolveMailHost(sender.config.host, env.mail.siteSmtpAllowPrivate);
     const transport = nodemailer.createTransport(transportOptions(sender.config, sender.password, address));
@@ -223,9 +227,12 @@ export async function sendWithSiteSmtp(siteId: string, mail: Mail): Promise<Mail
 }
 
 async function sendViaSmtp(mail: Mail): Promise<MailResult> {
+  // Under tests only a *.invalid or loopback SMTP host may be called (lib/testGuard.ts).
+  if (!allowedInTests(env.mail.host)) return { sent: false, messageId: null, error: BLOCKED_IN_TESTS };
   try {
     const info = await smtpTransport().sendMail({
       from: `"${env.mail.fromName}" <${env.mail.fromAddress}>`,
+      replyTo: mail.replyTo,
       to: mail.to,
       subject: mail.subject,
       text: mail.text,
