@@ -25,6 +25,7 @@ import { pluginBillingRouter } from "./routes/pluginBilling.js";
 import { pluginAnnouncementRouter } from "./routes/pluginAnnouncement.js";
 import { accountRouter, authPageRouter } from "./routes/creatorAccount.js";
 import { handlePlatformWebhook } from "./services/license/platformWebhook.js";
+import { paddleRouter } from "./routes/paddle.js";
 import { requireActiveLicense } from "./middleware/license.js";
 import { handleShieldScript } from "./routes/shield.js";
 import {
@@ -57,7 +58,11 @@ export function createApp(): Express {
   // Gateway webhooks, before the JSON parser: the signature is over the exact
   // bytes the gateway sent, and parsing them first would lose those bytes.
   // Their own limit, because a gateway event can be a few tens of kilobytes.
-  // MemberFrame's own Stripe account (F19), same reason: raw bytes first.
+  // MemberFrame's own plans, same reason: raw bytes first. Paddle (2026-12-06),
+  // through the Framefic payment gateway at /api/paddle/webhook, plus the hosted
+  // checkout page /checkout/paddle. The Stripe path stays only for plans bought
+  // there before the switch (services/license/legacyStripe.ts).
+  app.use(paddleRouter);
   app.post("/api/webhooks/platform/stripe", express.raw({ type: "*/*", limit: "1mb" }), handlePlatformWebhook);
 
   app.post(

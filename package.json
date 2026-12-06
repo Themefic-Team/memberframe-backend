@@ -19,7 +19,7 @@
     "start:deploy": "node dist/migrate.js && node dist/server.js",
     "db:studio": "prisma studio",
     "db:seed": "tsx scripts/seed.ts",
-    "stripe:prices": "tsx scripts/stripePrices.ts",
+    "paddle:prices": "tsx scripts/paddlePrices.ts",
     "trial:reset": "tsx scripts/resetTrial.ts"
   },
   "prisma": {

@@ -154,13 +154,33 @@ export function planEnabledEnv(plan: "MONTHLY" | "YEARLY" | "LIFETIME", source: 
 }
 
 /**
- * A plan's own discount: a Stripe promotion code (its customer facing code),
- * or null when unset or switched off (empty, null, undefined, none, false, 0).
- * Kept as written: Stripe matches promotion codes case insensitively.
+ * A plan's own discount: a Paddle discount code (2026-12-06, was a Stripe
+ * promotion code), or null when unset or switched off (empty, null, undefined,
+ * none, false, 0). Upper-cased, as Paddle stores codes.
  */
 export function discountCodeEnv(key: string, source: NodeJS.ProcessEnv = process.env): string | null {
   const value = source[key]?.trim() ?? "";
-  return value === "" || ["null", "undefined", "none", "false", "0"].includes(value.toLowerCase()) ? null : value;
+  return value === "" || ["null", "undefined", "none", "false", "0"].includes(value.toLowerCase()) ? null : value.toUpperCase();
+}
+
+/**
+ * A Paddle API key as pasted: trimmed, without surrounding quotes or a leading
+ * "Bearer " (paddle-skill gotcha 3). A full key is pdl_sdbx_apikey_<id>_<secret>.
+ */
+export function cleanPaddleKey(raw: string | undefined): string {
+  let value = (raw ?? "").trim();
+  value = value.replace(/^["']+|["']+$/g, "").trim();
+  value = value.replace(/^bearer\s+/i, "").trim();
+  return isPlaceholder(value) ? "" : value;
+}
+
+/** A yes/no value with a default, never fatal (Slack and team mail toggles). */
+function flag(key: string, fallback: boolean): boolean {
+  const raw = process.env[key]?.trim().toLowerCase();
+  if (!raw) return fallback;
+  if (["true", "1", "yes", "on"].includes(raw)) return true;
+  if (["false", "0", "no", "off"].includes(raw)) return false;
+  return fallback;
 }
 
 // ============================================================================
@@ -312,19 +332,58 @@ export const env = {
     buttonText: process.env["ANNOUNCEMENT_BUTTON_TEXT"]?.trim() ?? "",
     showTo: process.env["ANNOUNCEMENT_SHOW_TO"]?.trim() ?? "",
   },
-  billing: {
-    // Each also reads BEAF's name (STRIPE_SECRET_KEY, ...). See `firstOf`.
-    stripeSecretKey: firstOf("PLATFORM_STRIPE_SECRET_KEY", "STRIPE_SECRET_KEY"),
-    stripePublishableKey: firstOf("PLATFORM_STRIPE_PUBLISHABLE_KEY", "STRIPE_PUBLISHABLE_KEY"),
-    stripeWebhookSecret: firstOf("PLATFORM_STRIPE_WEBHOOK_SECRET", "STRIPE_WEBHOOK_SECRET"),
-    /** Stripe price ids. The amounts shown in the panel are read from Stripe. */
+  /**
+   * MemberFrame's own plans on Paddle Billing (2026-12-06, replaces the platform
+   * Stripe account; docs/stripe-to-paddle-changes-requirement.md). Every value
+   * belongs to ONE Paddle environment. Webhooks arrive through the Framefic
+   * payment gateway (sandbox: app.framefic.com/sandbox-payments, live:
+   * app.framefic.com/payments), which re-signs them with ROUTE_MEMBERFRAME_SECRET.
+   */
+  paddle: {
+    environment: (process.env["PADDLE_ENVIRONMENT"]?.trim().toLowerCase() === "production" ? "production" : "sandbox") as "sandbox" | "production",
+    /** Server API key (pdl_sdbx_apikey_... / pdl_live_apikey_...). Never sent to a browser. */
+    apiKey: cleanPaddleKey(process.env["PADDLE_API_KEY"]),
+    /** Client-side token (test_... / live_...): the only value the checkout page shows. */
+    clientToken: firstOf("PADDLE_CLIENT_TOKEN"),
+    /** The gateway's ROUTE_MEMBERFRAME_SECRET (or a direct destination's pdl_ntfset_ key). */
+    webhookSecret: firstOf("PADDLE_WEBHOOK_SECRET_KEY", "PADDLE_WEBHOOK_SECRET"),
+    /** Every accepted key: the one above plus PADDLE_WEBHOOK_SECRET_KEYS (comma separated), for a switch-over. */
+    webhookSecrets: [firstOf("PADDLE_WEBHOOK_SECRET_KEY", "PADDLE_WEBHOOK_SECRET"), ...(process.env["PADDLE_WEBHOOK_SECRET_KEYS"] ?? "").split(",")]
+      .map((value) => value.trim())
+      .filter((value, index, all) => value !== "" && !isPlaceholder(value) && all.indexOf(value) === index),
+    /** pri_... ids. The amounts shown in the panel are read from Paddle. `npm run paddle:prices`. */
     prices: {
-      monthly: firstOf("PLATFORM_PRICE_MONTHLY", "STRIPE_PRICE_MONTHLY"),
-      yearly: firstOf("PLATFORM_PRICE_YEARLY", "STRIPE_PRICE_YEARLY"),
-      lifetime: firstOf("PLATFORM_PRICE_LIFETIME", "STRIPE_PRICE_LIFETIME"),
+      monthly: firstOf("PADDLE_PRICE_MONTHLY"),
+      yearly: firstOf("PADDLE_PRICE_YEARLY"),
+      lifetime: firstOf("PADDLE_PRICE_LIFETIME"),
     },
+  },
+  /**
+   * Older subscriptions bought on the platform Stripe account before 2026-12-06.
+   * Kept only while such a subscription still renews (requirement doc, section 7):
+   * their webhook, cancel, resume and portal. New checkouts never use Stripe.
+   * Empty: no legacy Stripe handling.
+   */
+  legacyStripe: {
+    secretKey: firstOf("PLATFORM_STRIPE_SECRET_KEY", "STRIPE_SECRET_KEY"),
+    webhookSecret: firstOf("PLATFORM_STRIPE_WEBHOOK_SECRET", "STRIPE_WEBHOOK_SECRET"),
+    returnUrl: str("BILLING_RETURN_URL", "https://framer.com/projects"),
+  },
+  /**
+   * Team alerts go to a Slack channel (2026-12-06): sign ups, sign ins, trials,
+   * purchases, renewals, cancellations, failed payments. paddle-skill section 7.
+   */
+  slack: {
+    webhookUrl: firstOf("SLACK_WEBHOOK_URL"),
     /**
-     * A Stripe promotion code each plan gets on its own (as Hydra's *_DISCOUNT_CODE):
+     * On by default once a webhook URL is set. Never under test: .env is read
+     * there too, and a test must not post to the team's real channel.
+     */
+    enabled: nodeEnv !== "test" && flag("SLACK_NOTIFICATIONS_ENABLED", true),
+  },
+  billing: {
+    /**
+     * A Paddle discount code each plan gets on its own (as Hydra's *_DISCOUNT_CODE):
      * shown struck through on the plan cards and applied at checkout unless the
      * creator types another code. Unset: none.
      */
@@ -344,10 +403,10 @@ export const env = {
     trialDays: int("TRIAL_DURATION_DAYS", 7),
     /** Testing only: a trial this many minutes long instead. 0 means use days. */
     trialMinutes: int("TRIAL_DURATION_MINUTES", 0),
-    /** Where Stripe's billing portal sends the creator back to. */
-    returnUrl: str("BILLING_RETURN_URL", "https://framer.com/projects"),
-    /** BEAF's team notices. Empty sends none. */
+    /** BEAF's team notice emails. Empty sends none. Off unless TEAM_MAIL_ENABLED=true: Slack replaces them. */
     teamEmail: process.env["TEAM_NOTIFICATION_EMAIL"] ?? "",
+    /** paddle-skill section 7: team mail is off by default (TEAM_MAIL_ENABLED=true, or BYPASS_TEAM_MAIL=false, turns it on). */
+    teamMailEnabled: flag("TEAM_MAIL_ENABLED", false) || !flag("BYPASS_TEAM_MAIL", true),
     /**
      * Whether an unlicensed site is refused on the member API (402
      * license_inactive). On everywhere but unit tests, whose member route tests
@@ -422,15 +481,16 @@ function crossChecks(): void {
     }
 
     const billing = env.billing;
-    if (!billing.stripeSecretKey || !billing.stripePublishableKey || !billing.stripeWebhookSecret) {
+    const paddle = env.paddle;
+    if (!paddle.apiKey || !paddle.clientToken || !paddle.webhookSecret) {
       invalid.push(
-        "PLATFORM_STRIPE_SECRET_KEY, PLATFORM_STRIPE_PUBLISHABLE_KEY and PLATFORM_STRIPE_WEBHOOK_SECRET (or BEAF's STRIPE_SECRET_KEY, STRIPE_PUBLISHABLE_KEY, STRIPE_WEBHOOK_SECRET) are required in production: without them no creator can subscribe."
+        "PADDLE_API_KEY, PADDLE_CLIENT_TOKEN and PADDLE_WEBHOOK_SECRET_KEY are required in production: without them no creator can subscribe. The webhook key is the Framefic gateway's ROUTE_MEMBERFRAME_SECRET."
       );
     }
     // Only a plan that is sold needs a price (ENABLE_<PLAN>_PLAN).
-    const unpriced = (["monthly", "yearly", "lifetime"] as const).filter((plan) => billing.enabled[plan] && !billing.prices[plan]);
+    const unpriced = (["monthly", "yearly", "lifetime"] as const).filter((plan) => billing.enabled[plan] && !paddle.prices[plan]);
     if (unpriced.length > 0) {
-      invalid.push(`${unpriced.map((plan) => `PLATFORM_PRICE_${plan.toUpperCase()}`).join(", ")} (or STRIPE_PRICE_*) required in production for every plan that is sold. Create them with: npm run stripe:prices, or switch the plan off with ENABLE_<PLAN>_PLAN=no`);
+      invalid.push(`${unpriced.map((plan) => `PADDLE_PRICE_${plan.toUpperCase()}`).join(", ")} required in production for every plan that is sold. Create them with: npm run paddle:prices, or switch the plan off with ENABLE_<PLAN>_PLAN=no`);
     }
     if (!billing.enabled.monthly && !billing.enabled.yearly && !billing.enabled.lifetime) {
       invalid.push("ENABLE_MONTHLY_PLAN, ENABLE_YEARLY_PLAN and ENABLE_LIFETIME_PLAN are all off: at least one plan must be sold");
@@ -492,4 +552,33 @@ if (missing.length > 0 || invalid.length > 0) {
   process.stderr.write(lines.join("\n"));
 
   if (nodeEnv !== "test") process.exit(1);
+}
+
+/** What keeps Paddle billing from working: missing values, or a key or token from the other environment. */
+export function paddleProblems(paddle: typeof env.paddle = env.paddle): string[] {
+  const problems: string[] = [];
+  const absent = (
+    [
+      ["PADDLE_API_KEY", paddle.apiKey],
+      ["PADDLE_CLIENT_TOKEN", paddle.clientToken],
+      ["PADDLE_WEBHOOK_SECRET_KEY", paddle.webhookSecret],
+    ] as const
+  )
+    .filter(([, value]) => !value)
+    .map(([key]) => key);
+  if (absent.length > 0) problems.push(`not set: ${absent.join(", ")}. The plan routes answer 503 billing_not_configured.`);
+  if (paddle.clientToken) {
+    const wanted = paddle.environment === "production" ? "live_" : "test_";
+    if (!paddle.clientToken.startsWith(wanted)) problems.push(`PADDLE_ENVIRONMENT=${paddle.environment} needs a ${wanted} client token; the checkout page stays closed.`);
+  }
+  if (paddle.apiKey) {
+    const wanted = paddle.environment === "production" ? "pdl_live_" : "pdl_sdbx_";
+    if (!paddle.apiKey.startsWith(wanted)) problems.push(`PADDLE_ENVIRONMENT=${paddle.environment} needs a ${wanted}apikey_ key; Paddle will refuse this one.`);
+  }
+  return problems;
+}
+
+// Told, never fatal outside production: an unfinished billing setup must not stop sign in.
+if (nodeEnv !== "test") {
+  for (const problem of paddleProblems()) process.stderr.write(`[config] Paddle billing: ${problem}\n`);
 }

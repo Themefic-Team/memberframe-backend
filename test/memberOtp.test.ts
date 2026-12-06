@@ -27,6 +27,8 @@ vi.mock("../src/config/db.js", () => ({
 
 vi.mock("../src/lib/mailer.js", () => ({
   sendMail: vi.fn().mockResolvedValue(undefined),
+  // 2026-12-06: member flows check the site can email (its own SMTP); this site can.
+  assertSiteCanEmail: vi.fn().mockResolvedValue(undefined),
   otpMail: vi.fn().mockReturnValue({ to: "test@example.com", subject: "Code", text: "123456", html: "<p>123456</p>" }),
   verifyEmailMail: vi.fn().mockReturnValue({ to: "test@example.com", subject: "Confirm", text: "123456", html: "<p>123456</p>" }),
 }));

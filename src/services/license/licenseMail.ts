@@ -1,16 +1,24 @@
 /**
- * Emails to creators about their MemberFrame plan, and BEAF's team notices.
+ * What MemberFrame tells creators by email, and what it tells the team.
  * F19, 19-pro-lock-and-trial.md 2.4.
  *
- * Both in Framefic's design (`lib/frameficMail.ts`), as every Framefic plugin
- * sends them: customer mails follow BEAF's `signup-mail.html`, team notices
- * its `team-*-mail.html`. BEAF sent its customers nothing but codes; these
- * cover the whole life of a plan. All go through the platform sender.
+ * 2026-12-06 (product owner), the creator gets only:
+ *   - every sign in, sign up and reset code (lib/mailer.ts, accountCodeMail)
+ *   - a welcome email when the account is created
+ *   - "your trial ends in 24 hours" (content locks, editing stops, Pro features close)
+ *   - "your trial has ended"
+ * Nothing else. Paddle, the Merchant of Record, sends receipts, renewal and
+ * failed payment emails itself.
+ *
+ * The team hears about everything in Slack (`teamAlert`, lib/slack.ts). The
+ * old team emails (BEAF's team-*-mail.html) still exist but are off unless
+ * TEAM_MAIL_ENABLED=true (paddle-skill section 7).
  */
 
 import { env } from "../../config/env.js";
 import { customerMail, teamMail } from "../../lib/frameficMail.js";
-import type { Mail } from "../../lib/mailer.js";
+import { sendMail, type Mail } from "../../lib/mailer.js";
+import { notifySlack, type SlackField, type SlackTone } from "../../lib/slack.js";
 
 export const PLAN_LABELS: Record<string, string> = {
   monthly: "Pro Monthly",
@@ -30,6 +38,10 @@ export function formatDate(date: Date): string {
   return date.toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" });
 }
 
+function formatDateTime(date: Date): string {
+  return `${date.toLocaleString("en-US", { year: "numeric", month: "long", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "UTC" })} UTC`;
+}
+
 /**
  * The project as an email names it. A site created since 2026-10-28 has no
  * name (the plugin no longer reads it from Framer), so it is "your project".
@@ -41,30 +53,34 @@ function projectLabel(name: string | null | undefined): string {
 const SUPPORT = "Questions? Reply to this email or visit framefic.com/support.";
 
 // ============================================================================
-// TO THE CREATOR
+// TO THE CREATOR: the only three, besides the codes
 // ============================================================================
 
-export function trialStartedMail(to: string, projectName: string | null, endsAt: Date, name = "there"): Mail {
-  return customerMail(to, "plugin_trial_started", "Your 7-day MemberFrame trial has started", {
-    heading: "You're all set!",
-    subheading: "Your 7-day free trial has started",
+/** Once, when the Framefic account is created (any sign up: email code, password, Google). */
+export function welcomeMail(to: string, name = "there"): Mail {
+  return customerMail(to, "plugin_welcome", "Welcome to MemberFrame", {
+    heading: "Welcome to MemberFrame",
+    subheading: "Your account is ready",
     greetingName: name,
     paragraphs: [
-      `Every MemberFrame feature is unlocked for **${projectLabel(projectName)}** until **${formatDate(endsAt)}**.`,
-      "During the trial your published components show a small Made with Framefic mark. Upgrade to PRO anytime to remove it.",
+      "Thanks for creating your **MemberFrame** account. Gate any frame, sell memberships, and manage members without leaving Framer.",
+      `Connect a Framer project in the plugin to start your **${env.billing.trialDays}-day free trial**. Every Pro feature is unlocked during the trial, no card needed.`,
+      "Open the setup guide on the plugin's Home tab: it walks you through pages, tiers, payments, email sending (your own SMTP), page locks, and your domain.",
     ],
     footnote: SUPPORT,
   });
 }
 
+/** 24 hours before a trial ends (licenseJobs.ts). */
 export function trialEndingMail(to: string, projectName: string | null, endsAt: Date, name = "there"): Mail {
-  return customerMail(to, "plugin_trial_ending", "Your MemberFrame trial ends soon", {
-    heading: "Your trial ends soon",
+  return customerMail(to, "plugin_trial_ending", "Your MemberFrame trial ends in 24 hours", {
+    heading: "Your trial ends in 24 hours",
     subheading: `Free trial for ${projectLabel(projectName)}`,
     greetingName: name,
     paragraphs: [
-      `Your free trial for **${projectLabel(projectName)}** ends on **${formatDate(endsAt)}**.`,
-      "Upgrade in the MemberFrame plugin to keep your members signing in and your content protected.",
+      `Your free trial for **${projectLabel(projectName)}** ends on **${formatDateTime(endsAt)}**.`,
+      "When it ends, your gated content locks, members can no longer sign in or pay, and you can no longer edit your MemberFrame components. Pro features in the plugin are restricted until you upgrade.",
+      "Upgrade in the MemberFrame plugin (Profile, Upgrade) to keep everything running. Your members and settings stay saved either way.",
     ],
     footnote: SUPPORT,
   });
@@ -76,87 +92,7 @@ export function trialEndedMail(to: string, projectName: string | null, name = "t
     subheading: "Upgrade now to keep using MemberFrame",
     greetingName: name,
     paragraphs: [
-      `The free trial for **${projectLabel(projectName)}** has ended, so its MemberFrame components are locked and members cannot sign in.`,
-      "Open the MemberFrame plugin and upgrade to restore everything. Your members and settings are saved and waiting.",
-    ],
-    footnote: SUPPORT,
-  });
-}
-
-export function planReceiptMail(
-  to: string,
-  input: { projectName: string | null; plan: string; amountMinor: number; creditMinor: number; currency: string; periodEnd: Date | null; kind: string },
-  name = "there"
-): Mail {
-  const label = PLAN_LABELS[input.plan] ?? input.plan;
-  const paragraphs = [`Thank you. We received **${formatMoney(input.amountMinor, input.currency)}** for **${label}** on ${projectLabel(input.projectName)}.`];
-  if (input.creditMinor > 0) paragraphs.push(`**${formatMoney(input.creditMinor, input.currency)}** of unused time on your previous plan was taken off.`);
-  if (input.periodEnd) paragraphs.push(`Your plan renews on **${formatDate(input.periodEnd)}**.`);
-  else if (input.plan === "lifetime") paragraphs.push("Lifetime access never renews and never expires. The watermark has been removed.");
-  return customerMail(to, `plugin_receipt_${input.kind}`, input.kind === "renewal" ? `Your ${label} plan renewed` : `Your ${label} plan is active`, {
-    heading: input.kind === "renewal" ? "Your plan renewed" : "Payment completed",
-    subheading: label,
-    greetingName: name,
-    paragraphs,
-    footnote: SUPPORT,
-  });
-}
-
-export function renewalReminderMail(
-  to: string,
-  input: { projectName: string | null; plan: string; amountMinor: number; currency: string; renewsAt: Date },
-  name = "there"
-): Mail {
-  const label = PLAN_LABELS[input.plan] ?? input.plan;
-  return customerMail(to, "plugin_renewal_reminder", `Your ${label} plan renews on ${formatDate(input.renewsAt)}`, {
-    heading: "Your plan renews soon",
-    subheading: label,
-    greetingName: name,
-    paragraphs: [
-      `**${label}** for ${projectLabel(input.projectName)} renews on **${formatDate(input.renewsAt)}** for **${formatMoney(input.amountMinor, input.currency)}**.`,
-      "Nothing to do if you want to keep it. To change or cancel, open Profile, Manage Subscription in the MemberFrame plugin.",
-    ],
-    footnote: SUPPORT,
-  });
-}
-
-export function paymentFailedMail(to: string, input: { projectName: string | null; plan: string }, name = "there"): Mail {
-  const label = PLAN_LABELS[input.plan] ?? input.plan;
-  return customerMail(to, "plugin_payment_failed", "Your MemberFrame payment failed", {
-    heading: "Your payment failed",
-    subheading: label,
-    greetingName: name,
-    paragraphs: [
-      `We could not charge your card for **${label}** on ${projectLabel(input.projectName)}. We will try again over the next few days.`,
-      "Update your card in the MemberFrame plugin: Profile, Manage Subscription, Manage Billing.",
-    ],
-    footnote: SUPPORT,
-  });
-}
-
-export function planCanceledMail(to: string, input: { projectName: string | null; plan: string; endsAt: Date | null }, name = "there"): Mail {
-  const label = PLAN_LABELS[input.plan] ?? input.plan;
-  return customerMail(to, "plugin_plan_canceled", `Your ${label} plan is cancelled`, {
-    heading: "Subscription canceled",
-    subheading: label,
-    greetingName: name,
-    paragraphs: [
-      input.endsAt
-        ? `You'll have full access to **${projectLabel(input.projectName)}** until **${formatDate(input.endsAt)}**. We'd love to have you back anytime.`
-        : `**${label}** for ${projectLabel(input.projectName)} is cancelled. We'd love to have you back anytime.`,
-      "Changed your mind? Resubscribe anytime from the MemberFrame plugin.",
-    ],
-    footnote: SUPPORT,
-  });
-}
-
-export function planExpiredMail(to: string, input: { projectName: string | null }, name = "there"): Mail {
-  return customerMail(to, "plugin_plan_expired", "Your MemberFrame plan has ended", {
-    heading: "Your plan has ended",
-    subheading: "Upgrade now to keep using MemberFrame",
-    greetingName: name,
-    paragraphs: [
-      `The MemberFrame plan for **${projectLabel(input.projectName)}** has ended, so its components are locked and members cannot sign in.`,
+      `The free trial for **${projectLabel(projectName)}** has ended. Its gated content is locked, members cannot sign in or pay, and MemberFrame components can no longer be edited.`,
       "Open the MemberFrame plugin and upgrade to restore everything. Your members and settings are saved and waiting.",
     ],
     footnote: SUPPORT,
@@ -164,7 +100,7 @@ export function planExpiredMail(to: string, input: { projectName: string | null 
 }
 
 // ============================================================================
-// TO THE TEAM, BEAF's team-*-mail.html
+// TO THE TEAM: Slack, and (only when switched on) BEAF's team emails
 // ============================================================================
 
 export interface TeamPerson {
@@ -174,27 +110,91 @@ export interface TeamPerson {
   siteId?: string;
 }
 
+export type TeamAlertKind =
+  | "signup"
+  | "signin"
+  | "project_connected"
+  | "trial_started"
+  | "trial_ended"
+  | "purchase"
+  | "recurring"
+  | "upgrade"
+  | "cancel"
+  | "resumed"
+  | "payment_failed"
+  | "plan_expired"
+  | "refunded";
+
+export interface TeamDetails {
+  plan?: string;
+  amountMinor?: number;
+  currency?: string;
+  transactionId?: string | null;
+  coupon?: string | null;
+  nextBillingDate?: Date | null;
+  effectiveDate?: Date | null;
+  feedback?: string | null;
+  attempt?: number;
+  source?: string;
+  trialStart?: Date | null;
+  trialEnd?: Date | null;
+}
+
 const now = (): string => new Date().toUTCString();
 
-/** One notice per event. Null when no TEAM_NOTIFICATION_EMAIL is set. */
-export function teamNotice(
-  kind: "signup" | "purchase" | "recurring" | "upgrade" | "cancel" | "payment_failed" | "trial_ended",
-  person: TeamPerson,
-  details: {
-    plan?: string;
-    amountMinor?: number;
-    currency?: string;
-    transactionId?: string | null;
-    coupon?: string | null;
-    nextBillingDate?: Date | null;
-    effectiveDate?: Date | null;
-    feedback?: string | null;
-    attempt?: number;
-    source?: string;
-    trialStart?: Date | null;
-    trialEnd?: Date | null;
-  } = {}
-): Mail | null {
+const SLACK: Record<TeamAlertKind, { title: string; tone: SlackTone }> = {
+  signup: { title: "New MemberFrame sign up", tone: "info" },
+  signin: { title: "MemberFrame sign in", tone: "info" },
+  project_connected: { title: "Framer project connected", tone: "info" },
+  trial_started: { title: "Free trial started", tone: "info" },
+  trial_ended: { title: "Free trial ended without a purchase", tone: "warning" },
+  purchase: { title: "New MemberFrame purchase", tone: "good" },
+  recurring: { title: "Recurring payment received", tone: "good" },
+  upgrade: { title: "Plan upgraded", tone: "good" },
+  cancel: { title: "Subscription cancelled", tone: "danger" },
+  resumed: { title: "Cancellation undone (plan resumed)", tone: "good" },
+  payment_failed: { title: "Payment failed", tone: "danger" },
+  plan_expired: { title: "Plan ended", tone: "warning" },
+  refunded: { title: "Lifetime plan refunded or charged back", tone: "danger" },
+};
+
+/** The Slack message for one event. Exported for the tests. */
+export function teamSlackMessage(kind: TeamAlertKind, person: TeamPerson, details: TeamDetails = {}) {
+  const fields: SlackField[] = [
+    { title: "Name", value: person.name || "-" },
+    { title: "Email", value: person.email },
+  ];
+  if (person.projectName || person.siteId) {
+    fields.push({ title: "Project", value: person.projectName || "-" }, { title: "Site ID", value: person.siteId ?? "-" });
+  }
+  if (details.plan) fields.push({ title: "Plan", value: PLAN_LABELS[details.plan] ?? details.plan });
+  if (details.amountMinor !== undefined && details.currency) fields.push({ title: "Amount", value: formatMoney(details.amountMinor, details.currency) });
+  if (details.coupon) fields.push({ title: "Coupon", value: details.coupon });
+  if (details.transactionId) fields.push({ title: "Transaction", value: details.transactionId });
+  if (details.nextBillingDate) fields.push({ title: "Next billing", value: formatDate(details.nextBillingDate) });
+  if (details.effectiveDate) fields.push({ title: "Access ends", value: formatDate(details.effectiveDate) });
+  if (details.trialStart) fields.push({ title: "Trial start", value: formatDate(details.trialStart) });
+  if (details.trialEnd) fields.push({ title: "Trial end", value: formatDate(details.trialEnd) });
+  if (details.attempt) fields.push({ title: "Attempt", value: String(details.attempt) });
+  if (details.source) fields.push({ title: "Source", value: details.source });
+  if (details.feedback) fields.push({ title: "Reason", value: details.feedback, short: false });
+  return { title: SLACK[kind].title, tone: SLACK[kind].tone, fields };
+}
+
+/**
+ * Tell the team: Slack first, always (when configured); the old team email
+ * only when TEAM_MAIL_ENABLED=true and TEAM_NOTIFICATION_EMAIL is set.
+ * Never throws, never waits.
+ */
+export function teamAlert(kind: TeamAlertKind, person: TeamPerson, details: TeamDetails = {}): void {
+  notifySlack(teamSlackMessage(kind, person, details));
+  if (!env.billing.teamMailEnabled) return;
+  const notice = teamNotice(kind, person, details);
+  if (notice) void sendMail(notice).catch(() => undefined);
+}
+
+/** BEAF's team email for the events it had one for. Null when no TEAM_NOTIFICATION_EMAIL is set. */
+export function teamNotice(kind: TeamAlertKind, person: TeamPerson, details: TeamDetails = {}): Mail | null {
   const to = env.billing.teamEmail;
   if (!to) return null;
 
@@ -284,7 +284,7 @@ export function teamNotice(
         badge: "Payment Failed",
         tone: "red",
         heading: "Payment Failed",
-        intro: "A payment for the MemberFrame plugin could not be completed. Stripe will retry automatically. Details are provided below:",
+        intro: "A payment for the MemberFrame plugin could not be completed. Paddle will retry automatically. Details are provided below:",
         summaryLabel: "Plan",
         summaryValue: label,
         ...(money ? { summaryAmount: money } : {}),
@@ -305,5 +305,8 @@ export function teamNotice(
           { label: "Trial End", value: details.trialEnd ? formatDate(details.trialEnd) : "-" },
         ],
       });
+    default:
+      // Sign ins, connections, trials started, resumes, expiries and refunds: Slack only.
+      return null;
   }
 }

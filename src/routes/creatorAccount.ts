@@ -36,7 +36,20 @@ import {
   startConnect,
 } from "../services/creatorAuthService.js";
 import { completeHandoff, isValidSessionId } from "../services/creatorHandoffService.js";
-import { teamNotice } from "../services/license/licenseMail.js";
+import { teamAlert, welcomeMail } from "../services/license/licenseMail.js";
+
+/**
+ * A new Framefic account (2026-12-06): the welcome email, and the team hears in Slack.
+ * Every sign in is told to Slack too.
+ */
+function welcomeNewAccount(name: string, address: string, source: string): void {
+  void sendMail(welcomeMail(address, name || "there")).catch(() => undefined);
+  teamAlert("signup", { name: name || address, email: address }, { source });
+}
+
+function toldSignIn(name: string, address: string, source: string): void {
+  teamAlert("signin", { name: name || address, email: address }, { source });
+}
 
 export const authPageRouter = Router();
 export const accountRouter = Router();
@@ -160,8 +173,9 @@ accountRouter.post(
     if (existing && passwordHash) await prisma.user.update({ where: { id: existing.id }, data: { passwordHash } });
 
     if (!existing) {
-      const notice = teamNotice("signup", { name: user.name, email: input.email }, { source: input.password ? "Email & password" : "Email code" });
-      if (notice) void sendMail(notice);
+      welcomeNewAccount(user.name, input.email, input.password ? "Email & password" : "Email code");
+    } else {
+      toldSignIn(existing.name, input.email, input.purpose === "reset" ? "Password reset code" : "Email code");
     }
 
     await completeHandoff(input.sessionId, user.id, now);
@@ -175,13 +189,14 @@ accountRouter.post(
     const input = z.object({ email, sessionId, password: z.string().min(1).max(200) }).parse(req.body);
     guardCredentialCheck(req, "account");
 
-    const user = await prisma.user.findUnique({ where: { email: input.email }, select: { id: true, passwordHash: true } });
+    const user = await prisma.user.findUnique({ where: { email: input.email }, select: { id: true, name: true, passwordHash: true } });
     if (user && !user.passwordHash) {
       await verifyAgainstNothing(input.password);
       throw fail(400, "no_password", MESSAGES.noPassword);
     }
     const valid = user?.passwordHash ? await verifyPassword(input.password, user.passwordHash) : await verifyAgainstNothing(input.password);
     if (!user || !valid) throw fail(401, "invalid_credentials", MESSAGES.invalidLogin);
+    toldSignIn(user.name, input.email, "Email & password");
 
     await completeHandoff(input.sessionId, user.id);
     ok(res, { redirect: await successUrl(user.id, themeOf(req)) });
@@ -228,8 +243,9 @@ async function finishGoogleSignIn(
     });
   }
   if (!known) {
-    const notice = teamNotice("signup", { name: profile.name || address, email: address }, { source: "Google" });
-    if (notice) void sendMail(notice);
+    welcomeNewAccount(profile.name || address, address, "Google");
+  } else {
+    toldSignIn(profile.name || address, address, "Google");
   }
 
   await completeHandoff(id, user.id);

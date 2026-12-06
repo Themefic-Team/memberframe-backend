@@ -131,7 +131,7 @@ async function main(): Promise<void> {
   const runLicenses = (): void => {
     void runLicenseJob().then(
       (done) => {
-        const total = done.trialsEnded + done.trialsWarned + done.renewalsWarned + done.plansExpired;
+        const total = done.trialsEnded + done.trialsWarned + done.plansExpired;
         if (total > 0) process.stdout.write(`[license] ${JSON.stringify(done)}
 `);
       },

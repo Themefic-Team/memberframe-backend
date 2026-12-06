@@ -11,10 +11,17 @@
  *
  * `smtp` sends through nodemailer.
  *
- * A site may also have its own SMTP server (25-custom-smtp.md). A member email
- * for that site goes through it first, logged as driver `site_smtp`; if that
- * send fails, the same email goes out through the platform sender above, so a
- * member is never locked out by a creator's broken mail settings.
+ * A member email (one with a `siteId`) goes ONLY through that site's own SMTP
+ * server (25-custom-smtp.md), logged as driver `site_smtp`. Since 2026-12-06
+ * (product owner) there is no platform fallback: a creator who has not set up
+ * Settings, Config, Custom SMTP cannot email their members through MemberFrame,
+ * and the flows that need an email (sign up, code sign in, password reset,
+ * magic link) answer 503 `email_not_configured` (`assertSiteCanEmail`).
+ * Only a development server on MAIL_DRIVER=log still writes those to
+ * storage/mail/, so the flows stay testable without an SMTP account.
+ *
+ * Framefic's own sender (above) is for creator mail only: codes, the welcome,
+ * and the trial emails.
  *
  * Every attempt is recorded in `email_logs` either way, with the subject and
  * the recipient and NEVER the body. A reset link sitting in a database row is a
@@ -27,6 +34,7 @@ import path from "node:path";
 import nodemailer, { type Transporter } from "nodemailer";
 import { env } from "../config/env.js";
 import { prisma } from "../config/db.js";
+import { ApiError } from "../middleware/errors.js";
 import { renderEmail } from "./emailLayout.js";
 import { customerMail } from "./frameficMail.js";
 import {
@@ -103,8 +111,13 @@ export async function sendMail(mail: Mail): Promise<MailResult> {
     if (sender) {
       const own = await sendViaSite(mail, sender);
       await recordAttempt(mail, own, SITE_SMTP_DRIVER);
-      if (own.sent) return own;
-      process.stderr.write(`[mail] site SMTP failed for ${mail.template}, using the platform sender: ${own.error}\n`);
+      if (!own.sent) process.stderr.write(`[mail] site SMTP failed for ${mail.template}: ${own.error}\n`);
+      return own;
+    }
+    if (!devLogFallback()) {
+      const refused: MailResult = { sent: false, messageId: null, error: SITE_SMTP_MISSING };
+      await recordAttempt(mail, refused, SITE_SMTP_DRIVER);
+      return refused;
     }
   }
 
@@ -118,6 +131,32 @@ export async function sendMail(mail: Mail): Promise<MailResult> {
 /** How a send through a site's own SMTP is logged in `email_logs.driver`. */
 export const SITE_SMTP_DRIVER = "site_smtp";
 
+/** The logged error of a member email that had no SMTP to go through. */
+export const SITE_SMTP_MISSING = "Custom SMTP is not set up for this site, so no member email can be sent.";
+
+/** A development server on the log driver writes member mail to storage/mail/ even without a site SMTP. */
+function devLogFallback(): boolean {
+  return !env.isProduction && env.mail.driver === "log";
+}
+
+/** Whether this site can email its members: its own SMTP is on and complete. */
+export async function siteCanEmail(siteId: string): Promise<boolean> {
+  return devLogFallback() || (await loadSiteSender(siteId)) !== null;
+}
+
+export const EMAIL_NOT_CONFIGURED_MESSAGE = "This site cannot send email yet. Please contact the site owner.";
+
+/**
+ * Before a member flow that only works by email (sign up, code sign in,
+ * password reset, a magic link): refuse it plainly when the site has no SMTP,
+ * rather than promise a code that never arrives. Site wide, so it tells
+ * nothing about whether an address has an account.
+ */
+export async function assertSiteCanEmail(siteId: string): Promise<void> {
+  if (await siteCanEmail(siteId)) return;
+  throw new ApiError(503, "email_not_configured", EMAIL_NOT_CONFIGURED_MESSAGE, { message: EMAIL_NOT_CONFIGURED_MESSAGE });
+}
+
 interface SiteSender {
   config: SiteSmtpConfig;
   password: string;
@@ -125,8 +164,7 @@ interface SiteSender {
 
 /**
  * The site's own SMTP, when it is on and complete. Null otherwise, and null on
- * any error reading it: a settings problem must cost the member nothing, since
- * the platform sender is always there to fall back on.
+ * any error reading it.
  */
 export async function loadSiteSender(siteId: string): Promise<SiteSender | null> {
   try {

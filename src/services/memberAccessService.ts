@@ -8,7 +8,7 @@ import { prisma } from "../config/db.js";
 import { ApiError } from "../middleware/errors.js";
 import { freeTierKey } from "../lib/tiers.js";
 import { pickSiteOrigin } from "../lib/siteLinks.js";
-import { magicLinkMail, sendMail } from "../lib/mailer.js";
+import { assertSiteCanEmail, magicLinkMail, sendMail } from "../lib/mailer.js";
 import { issueSession, revokeAllSessionsForMember, revokeSession } from "./sessionService.js";
 import { loadSiteSettings } from "./settingsService.js";
 import { emitMemberEvent } from "./webhookService.js";
@@ -137,6 +137,7 @@ export async function issueMagicLink(
     });
   }
 
+  await assertSiteCanEmail(site.id);
   const settings = await loadSiteSettings(site.id);
   const handoff = await issueSession(member.id, site.id, MAGIC_LINK_TTL_SECONDS, context);
   const path = settings.auth.loginPath.startsWith("/") ? settings.auth.loginPath : `/${settings.auth.loginPath}`;

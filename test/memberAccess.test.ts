@@ -39,7 +39,7 @@ vi.mock("../src/services/payments/gatewayStore.js", () => ({
   ADAPTERS: { stripe: { cancelNow }, lemonsqueezy: { cancelNow }, razorpay: { cancelNow } },
   loadCredentials,
 }));
-vi.mock("../src/lib/mailer.js", async (original) => ({ ...(await original<object>()), sendMail }));
+vi.mock("../src/lib/mailer.js", async (original) => ({ ...(await original<object>()), sendMail, assertSiteCanEmail: vi.fn(async () => undefined) }));
 
 const { revokeMemberAccess, restoreMemberAccess, issueMagicLink } = await import("../src/services/memberAccessService.js");
 const { GatewayError } = await import("../src/services/payments/types.js");

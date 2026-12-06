@@ -29,8 +29,8 @@ import { attachProject, revokeCreatorSession } from "../services/creatorAuthServ
 import { claimHandoff, isValidSessionId } from "../services/creatorHandoffService.js";
 import { resolveLicense } from "../services/license/licenseService.js";
 import { startTrialIfEligible } from "../services/license/trialService.js";
-import { trialStartedMail } from "../services/license/licenseMail.js";
-import { sendMail } from "../lib/mailer.js";
+import { teamAlert } from "../services/license/licenseMail.js";
+
 import { withDefaults } from "../lib/siteSettings.js";
 import { withoutSecrets } from "../services/integrationSecrets.js";
 
@@ -98,7 +98,8 @@ connectRouter.post(
         siteId: site.siteId,
       });
       if (trial.started) {
-        void sendMail(trialStartedMail(creator.email, site.siteName, trial.endsAt, creator.name));
+        // 2026-12-06: no "trial started" email (the welcome email explains the trial); the team hears in Slack.
+        teamAlert("trial_started", { name: creator.name, email: creator.email, projectName: site.siteName, siteId: site.siteId }, { trialEnd: trial.endsAt });
       }
       license = await resolveLicense(site.siteId);
     }

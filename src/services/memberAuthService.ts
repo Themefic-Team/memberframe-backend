@@ -37,6 +37,7 @@ import { isAcceptablePassword, normalizeEmail, passwordProblems } from "../lib/c
 import { expiryFrom, generateOtpCode, generateToken, hashToken, isExpired, tokensMatch } from "../lib/tokens.js";
 import { badRequest, forbidden, unauthorized } from "../middleware/errors.js";
 import {
+  assertSiteCanEmail,
   otpMail,
   passwordChangedMail,
   passwordResetMail,
@@ -320,6 +321,8 @@ export async function requestPasswordReset(input: {
   /** Where the emailed link opens: the published site and its reset page. */
   resetLink?: { origin: string | null; resetPath: string };
 }): Promise<void> {
+  // Site wide (2026-12-06): a site without its own SMTP cannot send a reset link to anyone.
+  await assertSiteCanEmail(input.siteId);
   const email = normalizeEmail(input.email);
 
   const member = await prisma.member.findFirst({
@@ -468,6 +471,8 @@ export type SendMemberOtpResult = {
  * rule as the password reset ("if this address has an account").
  */
 export async function sendMemberOtp(input: SendMemberOtpInput): Promise<SendMemberOtpResult> {
+  // 2026-12-06: member email goes only through the site's own SMTP; none, and the code is never promised.
+  await assertSiteCanEmail(input.siteId);
   const email = normalizeEmail(input.email);
   const now = new Date();
   const silent: SendMemberOtpResult = {

@@ -3,12 +3,12 @@
  *
  * Three things are pinned. The values a creator types are checked the same way
  * on every save. The host can never be steered at the platform's own network,
- * by an IP literal, a local name, or a DNS answer. And a member email tries the
- * site's server first and falls back to the platform sender when it fails, so
- * a creator's broken settings never lock a member out.
+ * by an IP literal, a local name, or a DNS answer. And (2026-12-06) a member
+ * email goes only through the site's own server: no platform fallback, and
+ * nothing is sent when the creator has not set one up.
  */
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const db = vi.hoisted(() => ({ emailLog: { create: vi.fn(async (_args: unknown) => ({})), findFirst: vi.fn() } }));
 vi.mock("../src/config/db.js", () => ({ prisma: db }));
@@ -39,7 +39,7 @@ vi.mock("nodemailer", () => ({
 }));
 
 import { isPrivateAddress, readSiteSmtp, resolveMailHost, smtpValueProblems, transportOptions } from "../src/lib/siteSmtp.js";
-import { sendMail, sendWithSiteSmtp, otpMail } from "../src/lib/mailer.js";
+import { SITE_SMTP_MISSING, assertSiteCanEmail, otpMail, sendMail, sendWithSiteSmtp, siteCanEmail } from "../src/lib/mailer.js";
 import { validatePatch } from "../src/lib/siteSettings.js";
 import { env } from "../src/config/env.js";
 
@@ -130,19 +130,42 @@ describe("sending", () => {
     expect(drivers()).toEqual(["site_smtp"]);
   });
 
-  it("falls back to the platform sender when the site's server fails, and logs both", async () => {
+  it("never falls back to the platform sender when the site's server fails", async () => {
     smtp.fail = "535 Authentication failed";
     const result = await sendMail(otpMail("member@example.com", "123456", "Tabfolio", "site_1"));
-    expect(result.sent).toBe(true);
-    expect(drivers()).toEqual(["site_smtp", env.mail.driver]);
-    const failed = db.emailLog.create.mock.calls[0]![0] as { data: { error: string; sentAt: Date | null } };
-    expect(failed.data).toMatchObject({ error: "535 Authentication failed", sentAt: null });
+    expect(result).toMatchObject({ sent: false, error: "535 Authentication failed" });
+    expect(drivers()).toEqual(["site_smtp"]);
+    expect(smtp.sent).toEqual([]);
   });
 
-  it("uses the platform sender when custom SMTP is off", async () => {
-    settings.integrations = { custom_smtp: { enabled: false, values: GOOD, secretsPresent: ["password"] } };
-    await sendMail(otpMail("member@example.com", "123456", "Tabfolio", "site_1"));
-    expect(drivers()).toEqual([env.mail.driver]);
+  describe("with custom SMTP off (a real mail driver)", () => {
+    const mail = env.mail as { driver: string };
+    const before = mail.driver;
+    beforeEach(() => {
+      mail.driver = "smtp";
+      settings.integrations = { custom_smtp: { enabled: false, values: GOOD, secretsPresent: ["password"] } };
+    });
+    afterEach(() => {
+      mail.driver = before;
+    });
+
+    it("sends no member email at all, and logs why", async () => {
+      const result = await sendMail(otpMail("member@example.com", "123456", "Tabfolio", "site_1"));
+      expect(result).toMatchObject({ sent: false, error: SITE_SMTP_MISSING });
+      expect(smtp.sent).toEqual([]);
+      expect(drivers()).toEqual(["site_smtp"]);
+    });
+
+    it("refuses the flows that need an email with 503 email_not_configured", async () => {
+      expect(await siteCanEmail("site_1")).toBe(false);
+      await expect(assertSiteCanEmail("site_1")).rejects.toMatchObject({ status: 503, reason: "email_not_configured" });
+    });
+
+    it("lets them through once the site's SMTP is on and complete", async () => {
+      settings.integrations = { custom_smtp: { enabled: true, values: { ...GOOD, host: "127.0.0.1", port: "1025" }, secretsPresent: ["password"] } };
+      expect(await siteCanEmail("site_1")).toBe(true);
+      await expect(assertSiteCanEmail("site_1")).resolves.toBeUndefined();
+    });
   });
 
   it("tests the site's server with no fallback", async () => {

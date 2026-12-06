@@ -1,5 +1,6 @@
 /**
- * MemberFrame's own Stripe account. F19, 19-pro-lock-and-trial.md.
+ * MemberFrame's own Stripe account, LEGACY since 2026-12-06 (plans are sold on
+ * Paddle now, lib/paddleRest.ts): only for subscriptions bought before. F19.
  *
  * The member payments in `services/payments/stripe.ts` charge with each
  * creator's key; this charges creators, with the platform key from env. Same
@@ -26,9 +27,9 @@ export class PlatformBillingError extends Error {
   }
 }
 
-/** Whether billing can run at all. Off in a development setup with no Stripe key. */
+/** Whether legacy Stripe calls can run at all (plans bought before 2026-12-06; services/license/legacyStripe.ts). */
 export function platformBillingReady(): boolean {
-  return env.billing.stripeSecretKey !== "";
+  return env.legacyStripe.secretKey !== "";
 }
 
 export const asRecord = (value: unknown): StripeObject =>
@@ -57,7 +58,7 @@ export async function platformStripe(
   const response = await fetch(url, {
     method,
     headers: {
-      Authorization: `Bearer ${env.billing.stripeSecretKey}`,
+      Authorization: `Bearer ${env.legacyStripe.secretKey}`,
       "Stripe-Version": API_VERSION,
       ...(method === "POST" ? { "Content-Type": "application/x-www-form-urlencoded" } : {}),
       ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),

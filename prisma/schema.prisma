@@ -71,6 +71,9 @@ model User {
   /// The creator's customer in MemberFrame's own Stripe account (F19), reused
   /// for every plan they buy, on any of their projects.
   stripeCustomerId String? @unique @map("stripe_customer_id") @db.VarChar(255)
+  /// The creator's customer in Framefic's Paddle account (2026-12-06), reused
+  /// for every plan they buy. New checkouts use this; the Stripe id is history.
+  paddleCustomerId String? @unique @map("paddle_customer_id") @db.VarChar(64)
 
   createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
@@ -992,6 +995,11 @@ model PluginSubscription {
   stripePaymentIntentId String? @unique @map("stripe_payment_intent_id") @db.VarChar(255)
   stripePriceId         String? @map("stripe_price_id") @db.VarChar(255)
 
+  /// Paddle Billing (2026-12-06): the checkout transaction, the subscription it made, its price.
+  paddleTransactionId  String? @unique @map("paddle_transaction_id") @db.VarChar(64)
+  paddleSubscriptionId String? @unique @map("paddle_subscription_id") @db.VarChar(64)
+  paddlePriceId        String? @map("paddle_price_id") @db.VarChar(64)
+
   /// Integer minor units, like every other amount in this schema.
   amountMinor Int    @map("amount_minor")
   currency    String @db.VarChar(3)
@@ -1034,6 +1042,8 @@ model PluginPayment {
 
   stripeInvoiceId       String? @unique @map("stripe_invoice_id") @db.VarChar(255)
   stripePaymentIntentId String? @unique @map("stripe_payment_intent_id") @db.VarChar(255)
+  /// The Paddle transaction this payment was (2026-12-06). One row per paid transaction.
+  paddleTransactionId   String? @unique @map("paddle_transaction_id") @db.VarChar(64)
 
   paidAt    DateTime @map("paid_at") @db.DateTime(3)
   createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
@@ -1044,11 +1054,12 @@ model PluginPayment {
   @@map("plugin_payments")
 }
 
-/// Each event from MemberFrame's own Stripe account, recorded once, so a
-/// redelivered event changes nothing.
+/// Each event about MemberFrame's own plans, recorded once, so a redelivered
+/// event changes nothing: Paddle's (2026-12-06), and the legacy Stripe account's.
 model PlatformWebhookEvent {
   id            String   @id @default(uuid(7)) @db.Char(36)
-  stripeEventId String   @unique @map("stripe_event_id") @db.VarChar(255)
+  stripeEventId String?  @unique @map("stripe_event_id") @db.VarChar(255)
+  paddleEventId String?  @unique @map("paddle_event_id") @db.VarChar(255)
   type          String   @db.VarChar(80)
   createdAt     DateTime @default(now()) @map("created_at") @db.DateTime(3)
 

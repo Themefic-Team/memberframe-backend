@@ -16,6 +16,7 @@ import { Router, type Request, type Response } from "express";
 import { env } from "../config/env.js";
 import { prisma } from "../config/db.js";
 import { freeTierKey } from "../lib/tiers.js";
+import { assertSiteCanEmail } from "../lib/mailer.js";
 import { readIntegrationSecret } from "../services/integrationSecrets.js";
 import { badRequest, forbidden, ok, okEmpty, route, unauthorized } from "../middleware/errors.js";
 import { originAllowed, requireSite } from "../middleware/site.js";
@@ -170,6 +171,8 @@ memberRouter.post(
     // Rate limited as an email-sending action: it sends the confirmation
     // code, and creating accounts in bulk is the abuse to stop.
     guardEmailSend(req, "register", input.email);
+    // The confirmation code needs the site's own SMTP (2026-12-06). Refused before any account is made.
+    await assertSiteCanEmail(site.id);
 
     const { member, verification } = await registerMember({
       siteId: site.id,

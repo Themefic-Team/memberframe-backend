@@ -16,8 +16,8 @@
  *   ANNOUNCEMENT_SUBTITLE                   optional (160 max)
  *   ANNOUNCEMENT_BUTTON_TEXT                required for the card (40 max): the action after the copy
  *   ANNOUNCEMENT_COUPON_CODE                optional. Letters, digits, _ - (64 max). Copied as written.
- *                                           It must exist as an active Stripe promotion code on
- *                                           MemberFrame's own Stripe account (the payment form's
+ *                                           It must exist as an active Paddle discount code (2026-12-06)
+ *                                           in the Paddle environment the server runs in (the payment form's
  *                                           "Have a coupon code?" looks it up): this text alone
  *                                           discounts nothing
  *   ANNOUNCEMENT_COUNTDOWN_ENABLED          yes/no or true/false. Unset: no countdown
@@ -29,8 +29,8 @@
  *                                           expired), monthly, yearly, lifetime; or all. Default: free
  *
  * The countdown is the card's own window, kept in the creator's browser. It
- * does not end the discount: only Stripe does (expire or deactivate the
- * promotion code).
+ * does not end the discount: only Paddle does (expire or archive the
+ * discount).
  */
 
 import { env } from "../../config/env.js";

@@ -11,7 +11,8 @@ vi.mock("../src/config/db.js", () => ({ prisma: {} }));
 import { env } from "../src/config/env.js";
 import { customerMailHtml, teamMailHtml } from "../src/lib/frameficMail.js";
 import { accountCodeMail } from "../src/lib/mailer.js";
-import { planReceiptMail, teamNotice, trialEndedMail } from "../src/services/license/licenseMail.js";
+import { teamNotice, teamSlackMessage, trialEndedMail, trialEndingMail, welcomeMail } from "../src/services/license/licenseMail.js";
+import { slackPayload } from "../src/lib/slack.js";
 
 const HOSTILE = `Evil <script>alert(1)</script> & "Co"`;
 
@@ -45,11 +46,15 @@ describe("the customer design", () => {
     expect(accountCodeMail("a@b.co", "1", "reset").html).toContain("your account remains unchanged");
   });
 
-  it("sends receipts and trial notices in the same design", () => {
-    const receipt = planReceiptMail("a@b.co", { projectName: "Portfolio", plan: "yearly", amountMinor: 4666, creditMinor: 333, currency: "usd", periodEnd: null, kind: "upgrade" }, "Sam");
-    expect(receipt.html).toContain("$46.66");
-    expect(receipt.html).toContain("$3.33");
-    expect(receipt.html).toContain("Hi Sam,");
+  it("sends the welcome and the two trial emails in the same design (the only ones besides codes, 2026-12-06)", () => {
+    const welcome = welcomeMail("a@b.co", "Sam");
+    expect(welcome.subject).toBe("Welcome to MemberFrame");
+    expect(welcome.html).toContain("Hi Sam,");
+    expect(welcome.html).toContain("SMTP");
+    const ending = trialEndingMail("a@b.co", "Portfolio", new Date("2026-12-07T12:00:00Z"), "Sam");
+    expect(ending.subject).toBe("Your MemberFrame trial ends in 24 hours");
+    expect(ending.text).toContain("gated content locks");
+    expect(ending.text).toContain("no longer edit");
     expect(trialEndedMail("a@b.co", "Portfolio").subject).toBe("Your MemberFrame trial has ended");
   });
 });
@@ -65,6 +70,16 @@ describe("the team design", () => {
     expect(mail?.html).toContain("4.99 <span");
     expect(mail?.html).toContain("Pro Monthly");
     (env.billing as { teamEmail: string }).teamEmail = "";
+  });
+
+  it("puts the same facts in the Slack alert, with no secret in it", () => {
+    const message = teamSlackMessage("purchase", { name: "Sam", email: "sam@x.co", projectName: "Portfolio", siteId: "site_1" }, { plan: "lifetime", amountMinor: 4999, currency: "usd", transactionId: "txn_1", coupon: "LTD50" });
+    expect(message.title).toBe("New MemberFrame purchase");
+    expect(message.tone).toBe("good");
+    expect(message.fields).toEqual(expect.arrayContaining([{ title: "Plan", value: "Lifetime Deal" }, { title: "Amount", value: "$49.99" }, { title: "Coupon", value: "LTD50" }]));
+    const payload = slackPayload(message, new Date("2026-12-06T00:00:00Z")) as { attachments: Array<{ ts: number; fields: unknown[] }> };
+    expect(payload.attachments[0]!.ts).toBe(1_796_515_200);
+    expect(JSON.stringify(payload)).not.toContain("password");
   });
 
   it("escapes what a customer typed", () => {

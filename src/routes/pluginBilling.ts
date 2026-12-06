@@ -13,17 +13,19 @@ import { creatorAuth, requireCreator } from "../middleware/creator.js";
 import { hit } from "../middleware/rateLimit.js";
 import { requireOwnedSite } from "../services/creatorAuthService.js";
 import { PlatformBillingError } from "../lib/stripeRest.js";
+import { PaddleRestError, TRANSACTION_ID } from "../lib/paddleRest.js";
 import { invalidateLicense, resolveLicense } from "../services/license/licenseService.js";
 import { onLicenseChanged } from "../services/license/licenseEvents.js";
 import { startTrialIfEligible } from "../services/license/trialService.js";
-import { trialStartedMail } from "../services/license/licenseMail.js";
-import { sendMail } from "../lib/mailer.js";
+import { teamAlert } from "../services/license/licenseMail.js";
+
 import { prisma } from "../config/db.js";
 import { issueSeal, verifySeal } from "../lib/instanceSeal.js";
 import {
   applyCoupon,
   billingPortalUrl,
   cancelAtPeriodEnd,
+  checkCoupon,
   confirmCheckout,
   plansView,
   resume,
@@ -38,15 +40,23 @@ pluginBillingRouter.use(creatorAuth);
 const siteId = z.string().trim().min(1).max(36);
 const plan = z.enum(["monthly", "yearly", "lifetime"]);
 
-/** A Stripe refusal becomes a 4xx the panel can show, with Stripe's own words. */
-async function billing<T>(work: () => Promise<T>): Promise<T> {
+/**
+ * A Paddle refusal (2026-12-06), or a legacy Stripe one, becomes a 4xx/5xx the
+ * panel can show, with the provider's own words. Every billing failure is
+ * logged for Coolify's runtime logs (paddle-skill gotcha 6), without emails or secrets.
+ */
+async function billing<T>(req: Request, work: () => Promise<T>): Promise<T> {
   try {
     return await work();
   } catch (error) {
-    if (error instanceof PlatformBillingError) {
-      throw new ApiError(error.status, error.code ?? "billing_failed", error.message, { message: error.message });
+    const failure =
+      error instanceof PaddleRestError || error instanceof PlatformBillingError
+        ? new ApiError(error.status >= 400 && error.status < 600 ? error.status : 502, error.code ?? "billing_failed", error.message, { message: error.message })
+        : error;
+    if (failure instanceof ApiError) {
+      process.stderr.write(`[billing] ${req.method} ${req.originalUrl.split("?")[0]} ${failure.status} ${failure.reason ?? ""}\n`);
     }
-    throw error;
+    throw failure;
   }
 }
 
@@ -195,7 +205,7 @@ pluginBillingRouter.post(
     });
     if (trial.started) {
       invalidateLicense(project.siteId);
-      void sendMail(trialStartedMail(owner.email, project.siteName, trial.endsAt, owner.name));
+      teamAlert("trial_started", { name: owner.name, email: owner.email, projectName: project.siteName, siteId: project.siteId }, { trialEnd: trial.endsAt });
     }
     ok(res, { started: trial.started, license: await resolveLicense(project.siteId) });
   })
@@ -232,8 +242,18 @@ pluginBillingRouter.post(
 
 pluginBillingRouter.get(
   "/plans",
-  route(async (_req, res) => {
-    ok(res, await billing(() => plansView()));
+  route(async (req, res) => {
+    ok(res, await billing(req, () => plansView()));
+  })
+);
+
+/** Is this discount code valid (before paying). */
+pluginBillingRouter.post(
+  "/coupon/check",
+  route(async (req, res) => {
+    const input = z.object({ code: z.string().trim().min(1).max(60) }).parse(req.body ?? {});
+    guardPayments(req);
+    ok(res, await billing(req, () => checkCoupon(input.code)));
   })
 );
 
@@ -244,7 +264,7 @@ pluginBillingRouter.post(
     const input = z.object({ siteId, plan, coupon: z.string().trim().max(60).optional(), noDiscount: z.boolean().optional() }).parse(req.body);
     const { owner, project } = await ownedProject(req, input.siteId);
     guardPayments(req);
-    ok(res, { ...(await billing(() => startCheckout(owner, project, input.plan, input.coupon || undefined, input.noDiscount === true))) });
+    ok(res, { ...(await billing(req, () => startCheckout(owner, project, input.plan, input.coupon || undefined, input.noDiscount === true))) });
   })
 );
 
@@ -254,16 +274,17 @@ pluginBillingRouter.post(
     const input = z.object({ siteId, coupon: z.string().trim().min(1).max(60) }).parse(req.body);
     const { owner, project } = await ownedProject(req, input.siteId);
     guardPayments(req);
-    ok(res, { ...(await billing(() => applyCoupon(owner, project, input.coupon))) });
+    ok(res, { ...(await billing(req, () => applyCoupon(owner, project, input.coupon))) });
   })
 );
 
 pluginBillingRouter.post(
   "/checkout/confirm",
   route(async (req, res) => {
-    const input = z.object({ siteId, paymentIntentId: z.string().trim().regex(/^pi_[A-Za-z0-9]+$/) }).parse(req.body);
+    // The Paddle transaction the panel's checkout made (2026-12-06; was a Stripe PaymentIntent).
+    const input = z.object({ siteId, transactionId: z.string().trim().regex(TRANSACTION_ID) }).parse(req.body);
     const { project } = await ownedProject(req, input.siteId);
-    await billing(() => confirmCheckout(project.siteId, input.paymentIntentId));
+    await billing(req, () => confirmCheckout(project.siteId, input.transactionId));
     ok(res, { license: await resolveLicense(project.siteId) });
   })
 );
@@ -273,7 +294,7 @@ pluginBillingRouter.get(
   route(async (req, res) => {
     const input = z.object({ siteId, targetPlan: plan, coupon: z.string().trim().max(60).optional() }).parse(req.query);
     const { project } = await ownedProject(req, input.siteId);
-    ok(res, { preview: await billing(() => upgradePreview(project.siteId, input.targetPlan, new Date(), input.coupon || undefined)) });
+    ok(res, { preview: await billing(req, () => upgradePreview(project.siteId, input.targetPlan, new Date(), input.coupon || undefined)) });
   })
 );
 
@@ -283,7 +304,7 @@ pluginBillingRouter.post(
     const input = z.object({ siteId, targetPlan: plan, coupon: z.string().trim().max(60).optional() }).parse(req.body);
     const { owner, project } = await ownedProject(req, input.siteId);
     guardPayments(req);
-    ok(res, { ...(await billing(() => upgrade(owner, project, input.targetPlan, input.coupon || undefined))) });
+    ok(res, { ...(await billing(req, () => upgrade(owner, project, input.targetPlan, input.coupon || undefined))) });
   })
 );
 
@@ -291,9 +312,13 @@ pluginBillingRouter.post(
   "/cancel",
   route(async (req, res) => {
     const input = z.object({ siteId, reason: z.string().trim().max(500).default("") }).parse(req.body);
-    const { project } = await ownedProject(req, input.siteId);
-    const result = await billing(() => cancelAtPeriodEnd(project.siteId, input.reason));
-    ok(res, { ...result, license: await resolveLicense(project.siteId) });
+    const { owner, project } = await ownedProject(req, input.siteId);
+    const result = await billing(req, () => cancelAtPeriodEnd(project.siteId, input.reason));
+    // This call saw the change, so the webhook after it will not: the team hears once, here.
+    if (result.newlyCanceled) {
+      teamAlert("cancel", { name: owner.name, email: owner.email, projectName: project.siteName, siteId: project.siteId }, { plan: result.plan ?? undefined, effectiveDate: result.endsAt ? new Date(result.endsAt) : null, feedback: input.reason || null });
+    }
+    ok(res, { endsAt: result.endsAt, license: await resolveLicense(project.siteId) });
   })
 );
 
@@ -301,8 +326,9 @@ pluginBillingRouter.post(
   "/resume",
   route(async (req, res) => {
     const input = z.object({ siteId }).parse(req.body);
-    const { project } = await ownedProject(req, input.siteId);
-    await billing(() => resume(project.siteId));
+    const { owner, project } = await ownedProject(req, input.siteId);
+    await billing(req, () => resume(project.siteId));
+    teamAlert("resumed", { name: owner.name, email: owner.email, projectName: project.siteName, siteId: project.siteId });
     ok(res, { license: await resolveLicense(project.siteId) });
   })
 );
@@ -311,8 +337,8 @@ pluginBillingRouter.get(
   "/billing-portal",
   route(async (req, res) => {
     const input = z.object({ siteId }).parse(req.query);
-    const { owner } = await ownedProject(req, input.siteId);
-    ok(res, { url: await billing(() => billingPortalUrl(owner)) });
+    const { owner, project } = await ownedProject(req, input.siteId);
+    ok(res, { url: await billing(req, () => billingPortalUrl(owner, project.siteId)) });
   })
 );
 

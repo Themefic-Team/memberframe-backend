@@ -2,7 +2,7 @@
  * F19's decisions, with no database. Development doc: 19-pro-lock-and-trial.md.
  *
  * The license matrix every caller shares, the upgrade arithmetic the product
- * owner asked for (day 10 of a month, then yearly), Stripe's statuses in this
+ * owner asked for (day 10 of a month, then yearly), Paddle's statuses in this
  * table's words, the one-word public answer, and the hosted account page.
  */
 
@@ -13,6 +13,7 @@ vi.mock("../src/config/db.js", () => ({ prisma: {} }));
 import { decideLicense, subscriptionLicenses, type SubscriptionRow, type TrialRow } from "../src/services/license/licenseService.js";
 import { MIN_CHARGE_MINOR, isUpgrade, unusedCreditMinor, upgradeQuote, yearlySavingPercent } from "../src/services/license/proration.js";
 import { ourStatus } from "../src/services/license/billingService.js";
+import { ourStripeStatus } from "../src/services/license/legacyStripe.js";
 import { publicLicenseState } from "../src/routes/license.js";
 import { trialRefusal } from "../src/services/license/trialService.js";
 import { renderAuthSuccessPage, renderCreatorAuthPage, renderMockGooglePage } from "../src/lib/creatorAuthPageHtml.js";
@@ -128,16 +129,25 @@ describe("upgrades", () => {
   });
 });
 
-describe("Stripe's statuses", () => {
+describe("Paddle's statuses", () => {
   it("map to this table's words", () => {
     expect(ourStatus("active", false)).toBe("active");
     expect(ourStatus("active", true)).toBe("canceling");
     expect(ourStatus("trialing", false)).toBe("active");
     expect(ourStatus("past_due", false)).toBe("past_due");
     expect(ourStatus("canceled", false)).toBe("canceled");
-    expect(ourStatus("incomplete", false)).toBe("incomplete");
-    expect(ourStatus("unpaid", false)).toBe("expired");
-    expect(ourStatus("incomplete_expired", false)).toBe("expired");
+    expect(ourStatus("paused", false)).toBe("expired");
+  });
+});
+
+describe("legacy Stripe statuses (plans bought before 2026-12-06)", () => {
+  it("map to this table's words", () => {
+    expect(ourStripeStatus("active", false)).toBe("active");
+    expect(ourStripeStatus("active", true)).toBe("canceling");
+    expect(ourStripeStatus("past_due", false)).toBe("past_due");
+    expect(ourStripeStatus("canceled", false)).toBe("canceled");
+    expect(ourStripeStatus("incomplete", false)).toBe("incomplete");
+    expect(ourStripeStatus("unpaid", false)).toBe("expired");
   });
 });
 
